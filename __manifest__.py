@@ -15,10 +15,11 @@
     "depends": [
         "account_statement_import_file",
     ],
-    "external_dependencies": {"python": ["xlrd", "chardet"]},
+    "external_dependencies": {"python": ["xlrd", "chardet", "openpyxl"]},
     "data": [
         "security/ir.model.access.csv",
         "data/map_data.xml",
+        "data/mercado_pago_mapping.xml",
         "views/account_statement_import_sheet_mapping.xml",
         "views/account_statement_import.xml",
         "views/account_journal_views.xml",

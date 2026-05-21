@@ -33,6 +33,11 @@ except ImportError:
         "from http://pypi.python.org/pypi/chardet"
     )
 
+try:
+    import openpyxl
+except ImportError:
+    openpyxl = None
+
 
 class AccountStatementImportSheetParser(models.TransientModel):
     _name = "account.statement.import.sheet.parser"
@@ -148,6 +153,7 @@ class AccountStatementImportSheetParser(models.TransientModel):
 
     def _parse_lines(self, mapping, data_file, currency_code):
         columns = dict()
+        numrows = None
         try:
             workbook = xlrd.open_workbook(
                 file_contents=data_file,
@@ -160,23 +166,44 @@ class AccountStatementImportSheetParser(models.TransientModel):
                 workbook.sheet_by_index(0),
             )
         except xlrd.XLRDError:
-            csv_options = {}
-            csv_delimiter = mapping._get_column_delimiter_character()
-            if csv_delimiter:
-                csv_options["delimiter"] = csv_delimiter
-            if mapping.quotechar:
-                csv_options["quotechar"] = mapping.quotechar
-            try:
-                decoded_file = data_file.decode(mapping.file_encoding or "utf-8")
-            except UnicodeDecodeError:
-                # Try auto guessing the format
-                detected_encoding = chardet.detect(data_file).get("encoding", False)
-                if not detected_encoding:
-                    raise UserError(
-                        _("No valid encoding was found for the attached file")
-                    ) from None
-                decoded_file = data_file.decode(detected_encoding)
-            csv_or_xlsx = reader(StringIO(decoded_file), **csv_options)
+            if openpyxl is not None:
+                try:
+                    from io import BytesIO
+
+                    workbook = openpyxl.load_workbook(
+                        BytesIO(data_file), data_only=True
+                    )
+                    sheet = workbook.active
+                    rows_list = [
+                        [cell.value for cell in row] for row in sheet.iter_rows()
+                    ]
+                    numrows = len(rows_list)
+                    csv_or_xlsx = iter(rows_list)
+                except Exception:
+                    csv_or_xlsx = None
+            else:
+                csv_or_xlsx = None
+
+            if csv_or_xlsx is None:
+                csv_options = {}
+                csv_delimiter = mapping._get_column_delimiter_character()
+                if csv_delimiter:
+                    csv_options["delimiter"] = csv_delimiter
+                if mapping.quotechar:
+                    csv_options["quotechar"] = mapping.quotechar
+                try:
+                    decoded_file = data_file.decode(mapping.file_encoding or "utf-8")
+                except UnicodeDecodeError:
+                    # Try auto guessing the format
+                    detected_encoding = chardet.detect(data_file).get(
+                        "encoding", False
+                    )
+                    if not detected_encoding:
+                        raise UserError(
+                            _("No valid encoding was found for the attached file")
+                        ) from None
+                    decoded_file = data_file.decode(detected_encoding)
+                csv_or_xlsx = reader(StringIO(decoded_file), **csv_options)
         header = self.parse_header(csv_or_xlsx, mapping)
 
         # NOTE no seria necesario debit_column y credit_column ya que tenemos los
@@ -185,7 +212,10 @@ class AccountStatementImportSheetParser(models.TransientModel):
             columns[column_name] = self._get_column_indexes(
                 header, column_name, mapping
             )
-        data = csv_or_xlsx, data_file
+        if numrows is not None:
+            data = (csv_or_xlsx, data_file, numrows)
+        else:
+            data = (csv_or_xlsx, data_file)
         return self._parse_rows(mapping, currency_code, data, columns)
 
     def _get_values_from_column(self, values, columns, column_name):
@@ -204,10 +234,16 @@ class AccountStatementImportSheetParser(models.TransientModel):
         return content_l[0]
 
     def _parse_rows(self, mapping, currency_code, data, columns):  # noqa: C901
-        csv_or_xlsx, data_file = data
+        if len(data) == 3:
+            csv_or_xlsx, data_file, numrows = data
+        else:
+            csv_or_xlsx, data_file = data
+            numrows = None
 
         # Get the numbers of rows of the file
-        if isinstance(csv_or_xlsx, tuple):
+        if numrows is not None:
+            pass
+        elif isinstance(csv_or_xlsx, tuple):
             numrows = csv_or_xlsx[1].nrows
         else:
             numrows = len(str(data_file.strip()).split("\\n"))
